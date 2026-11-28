@@ -7,9 +7,13 @@
 
   const params = new URLSearchParams(window.location.search);
   const viewParam = params.get('view') || 'board';
+  const bestWatchlist = [...data.rows]
+    .filter((r) => r.bucket === 'watchlist')
+    .sort((a, b) => b.net_hourly_usd - a.net_hourly_usd || a.rank - b.rank)[0];
   const defaultSlug =
     viewParam === 'detail'
       ? (data.rows.find((r) => r.verdict === 'HIGH CONVICTION' && r.net_hourly_usd > 0) ||
+          bestWatchlist ||
           data.rows.find((r) => r.net_hourly_usd > 0) ||
           data.rows[0] ||
           {}).slug || ''

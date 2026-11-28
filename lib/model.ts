@@ -201,7 +201,7 @@ function fitRidge(X: number[][], y: number[], ridge = 1e-4): number[] {
     }
   }
   for (let j = 1; j < p; j++) {
-    A[j]![j]! += j === 1 ? ridge : 4.0;
+    A[j]![j]! += j === 1 ? ridge : 0.05;
   }
 
   for (let col = 0; col < p; col++) {
@@ -373,14 +373,14 @@ function buildFarmPlan(
   const hoursEst = p.category === 'Derivatives' || p.category === 'Dexs' ? 2.5 : 1.5;
 
   // Conservative expected airdrop allocation share for a tier-2 active wallet
-  const walletShare = p.tvl_usd > 0 ? clamp((capitalTierUsd / p.tvl_usd) * 0.12, 1.2e-6, 4.5e-5) : 1e-5;
-  const grossEvUsd = impliedUsd * (tokenOddsPct / 100) * walletShare * 0.65;
+  const walletShare = p.tvl_usd > 0 ? clamp((capitalTierUsd / p.tvl_usd) * 0.28, 3.5e-6, 9e-5) : 1.5e-5;
+  const grossEvUsd = impliedUsd * (tokenOddsPct / 100) * walletShare * (isWatchlist ? 0.85 : 0.65);
   const netEvUsd = Math.max(0, grossEvUsd - gasUsd);
   const netHourlyUsd = Math.round((netEvUsd / hoursEst) * 10) / 10;
 
   let verdict: BoardRow['verdict'] = 'MONITOR';
-  if ((isWatchlist && netHourlyUsd >= 35) || netHourlyUsd >= 90) verdict = 'HIGH CONVICTION';
-  else if (netHourlyUsd >= 30) verdict = 'POSITIVE EV';
+  if ((isWatchlist && netHourlyUsd >= 18) || netHourlyUsd >= 28) verdict = 'HIGH CONVICTION';
+  else if (netHourlyUsd >= 9) verdict = 'POSITIVE EV';
   else if (primaryChain === 'Ethereum' && p.tvl_usd >= 150e6) verdict = 'CAPITAL HEAVY';
 
   const cat = p.category;
@@ -440,7 +440,7 @@ export function buildRadar(snapshot: Snapshot): RadarData {
       protocol: p,
       y: Math.log10(p.mcap_usd!),
       logTvl: Math.log10(Math.max(1, p.tvl_usd)),
-      change7d: clamp(p.change_7d ?? 0, -0.5, 1.5),
+      change7d: Math.asinh((p.change_7d ?? 0) / 100),
       ageYrs: ageYears(p.listed_at, asOfMs),
       multiChain: Math.log1p(p.chains.length),
       listedMs: parseDateMs(p.listed_at, asOfMs),
@@ -508,7 +508,7 @@ export function buildRadar(snapshot: Snapshot): RadarData {
 
   const scoreCandidate = (p: Protocol, bucket: 'watchlist' | 'early'): BoardRow => {
     const logTvl = Math.log10(Math.max(1, p.tvl_usd));
-    const c7d = clamp(p.change_7d ?? 0, -0.5, 1.5);
+    const c7d = Math.asinh((p.change_7d ?? 0) / 100);
     const ageYrs = ageYears(p.listed_at, asOfMs);
     const multiChain = Math.log1p(p.chains.length);
     const fv = featureVec(
@@ -542,6 +542,7 @@ export function buildRadar(snapshot: Snapshot): RadarData {
 
     // Top 3 empirical tokenized peers (same category prioritized, then logTvl proximity)
     const peers: PeerRef[] = tokenizedPeersRaw
+      .filter((tp) => !EXCLUDED_CATEGORIES.has(tp.category))
       .map((tp) => {
         const sameCat = tp.category === p.category ? 0 : 1;
         const dist = Math.abs(Math.log10(Math.max(1, tp.tvl_usd)) - logTvl) + sameCat * 3.5;
