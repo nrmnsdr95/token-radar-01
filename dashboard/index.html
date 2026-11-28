@@ -3,23 +3,27 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Token Launch Radar // Empirical Peer Valuation &amp; Farm EV</title>
+  <title>Token Launch Radar v8 // Dual-Validated Peer Valuation &amp; Farm EV</title>
   <link rel="stylesheet" href="./app.css" />
 </head>
 <body>
-  <div class="shell">
+  <div class="shell" id="app-shell">
     <header class="topbar">
       <div class="brand">
         <span class="brand-dot"></span>
         <div>
-          <h1>TOKEN LAUNCH RADAR</h1>
+          <h1>TOKEN LAUNCH RADAR <span class="ver-tag">v8</span></h1>
           <p class="sub" id="meta-line">Loading snapshot...</p>
         </div>
       </div>
-      <div class="reconcile-strip" id="reconcile-strip"></div>
+      <div class="self-check-strip" id="self-check-strip"></div>
     </header>
 
-    <section class="validation-panel" id="validation-panel"></section>
+    <section class="kpi-strip" id="kpi-strip"></section>
+
+    <section class="acct-panel" id="acct-panel"></section>
+
+    <section class="evidence-grid" id="evidence-grid"></section>
 
     <section class="controls">
       <input type="search" id="search-input" placeholder="Search protocol, slug, chain, category..." autocomplete="off" />
@@ -45,6 +49,18 @@
         <option value="change">Sort: 7d Growth</option>
         <option value="odds">Sort: Token Odds</option>
       </select>
+      <div class="sim-box" title="Adjust airdrop allocation multiplier and farming horizon">
+        <label>Share <span id="share-val">100%</span>
+          <input type="range" id="share-slider" min="50" max="200" step="10" value="100" />
+        </label>
+        <label>Horizon <span id="horizon-val">12w</span>
+          <input type="range" id="horizon-slider" min="4" max="26" step="2" value="12" />
+        </label>
+      </div>
+      <div class="export-btns">
+        <button type="button" id="btn-csv">CSV</button>
+        <button type="button" id="btn-json">JSON</button>
+      </div>
       <span class="count-pill" id="showing-count">200 rows</span>
     </section>
 

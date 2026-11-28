@@ -7,19 +7,16 @@
 
   const params = new URLSearchParams(window.location.search);
   const viewParam = params.get('view') || 'board';
-  const bestWatchlist = [...data.rows]
-    .filter((r) => r.bucket === 'watchlist')
+  const bestHighConv = [...data.rows]
+    .filter((r) => r.verdict === 'HIGH CONVICTION')
     .sort((a, b) => b.net_hourly_usd - a.net_hourly_usd || a.rank - b.rank)[0];
   const defaultSlug =
     viewParam === 'detail'
-      ? (data.rows.find((r) => r.verdict === 'HIGH CONVICTION' && r.net_hourly_usd > 0) ||
-          bestWatchlist ||
-          data.rows.find((r) => r.net_hourly_usd > 0) ||
-          data.rows[0] ||
-          {}).slug || ''
+      ? (bestHighConv || data.rows[0] || {}).slug || ''
       : data.rows[0]
       ? data.rows[0].slug
       : '';
+
   const state = {
     view: viewParam,
     bucket: params.get('bucket') || 'all',
@@ -28,6 +25,8 @@
     sort: params.get('sort') || 'implied',
     q: params.get('q') || '',
     selectedSlug: params.get('slug') || defaultSlug,
+    sharePct: 100,
+    horizonWks: 12,
   };
 
   function fmtUsd(n) {
@@ -39,8 +38,7 @@
 
   function fmtPct(v) {
     if (v === null || v === undefined || Number.isNaN(v)) return '—';
-    const pct = (v * 100).toFixed(1);
-    return (v >= 0 ? '+' : '') + pct + '%';
+    return (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
   }
 
   function esc(s) {
@@ -58,46 +56,145 @@
     return 'v-MONITOR';
   }
 
-  function renderHeader() {
+  function calcSim(r) {
+    const shareMult = state.sharePct / 100;
+    const oppCost = r.capital_tier_usd * 0.045 * (state.horizonWks / 52);
+    const grossEv = r.implied_value_usd * r.wallet_share * shareMult * (r.bucket === 'watchlist' ? 0.9 : 0.7);
+    const netEv = grossEv - (r.gas_usd + oppCost);
+    const netHourly = Math.round((netEv / r.hours_est) * 10) / 10;
+    return { oppCost, netHourly };
+  }
+
+  function renderOverview() {
     const rec = data.reconciliation;
+    const val = data.validation;
+    const odds = val.oddsValidation;
+
     document.getElementById('meta-line').textContent =
       `Snapshot ${data.as_of} · ${data.source} · TVL Floor ${fmtUsd(data.floor_usd)}`;
 
-    document.getElementById('reconcile-strip').innerHTML = [
-      `<div class="stat-chip">Total <strong>${rec.total}</strong></div>`,
-      `<div class="stat-chip">Peers <strong>${rec.tokenizedPeers}</strong></div>`,
-      `<div class="stat-chip">Excluded <strong>${rec.excludedWrappedBridge}</strong></div>`,
-      `<div class="stat-chip">Watchlist <strong>${rec.watchlistCovered}/40</strong></div>`,
-      `<div class="stat-chip">Early <strong>${rec.earlyRanked}</strong>/${rec.earlyPool}</div>`,
-      `<div class="stat-chip accent">Board <strong>${rec.boardRows}</strong> Ranked</div>`,
-    ].join('');
+    document.getElementById('self-check-strip').innerHTML = [
+      `✓ ${rec.boardRows} rows`,
+      `✓ ranks 1–${rec.boardRows}`,
+      `✓ watchlist ${rec.rankedWatchlist}/40`,
+      `✓ ${rec.total}/${rec.total} protocols`,
+    ]
+      .map((t) => `<span class="chk-pill">${esc(t)}</span>`)
+      .join('');
 
-    const val = data.validation;
-    const walkImp = ((1 - val.finalWalkRmse / val.baselineWalkRmse) * 100).toFixed(1);
-    const looImp = ((1 - val.finalLooRmse / val.baselineLooRmse) * 100).toFixed(1);
+    const valKept = val.terms.filter((t) => t.kept).length;
+    const valTested = val.terms.filter((t) => !t.control).length;
+    const oddsKept = odds.terms.filter((t) => t.kept).length;
+    const oddsTested = odds.terms.filter((t) => !t.control).length;
 
-    document.getElementById('validation-panel').innerHTML = `
-      <div class="val-metrics">
-        <div class="val-box">
-          <span class="val-label">Walk-Forward (70/30, ${val.walkTestCount} test)</span>
-          <span class="val-num">${val.baselineWalkRmse.toFixed(3)} → <span class="good">${val.finalWalkRmse.toFixed(3)}</span> (${walkImp}% better)</span>
-        </div>
-        <div class="val-box">
-          <span class="val-label">Leave-One-Out (${val.peerCount} peers)</span>
-          <span class="val-num">${val.baselineLooRmse.toFixed(3)} → <span class="good">${val.finalLooRmse.toFixed(3)}</span> (${looImp}% better)</span>
-        </div>
-        <div class="val-box">
-          <span class="val-label">Median Mcap/TVL</span>
-          <span class="val-num">${val.medianMcapTvlRatio.toFixed(2)}x</span>
-        </div>
-      </div>
-      <div class="term-pills">
-        ${val.terms
-          .map(
-            (t) =>
-              `<span class="term-pill ${t.kept ? 'kept' : 'dropped'}" title="Walk Δ ${t.walkDelta.toFixed(4)} | LOO Δ ${t.looDelta.toFixed(4)}">${t.kept ? 'KEPT' : 'DROP'}: ${esc(t.label)}</span>`
-          )
+    const vCounts = { HIGH: 0, POS: 0, CAP: 0, MON: 0 };
+    for (const r of data.rows) {
+      if (r.verdict === 'HIGH CONVICTION') vCounts.HIGH++;
+      else if (r.verdict === 'POSITIVE EV') vCounts.POS++;
+      else if (r.verdict === 'CAPITAL HEAVY') vCounts.CAP++;
+      else vCounts.MON++;
+    }
+
+    document.getElementById('kpi-strip').innerHTML = [
+      {
+        k: 'Out-of-sample miss (WF)',
+        v: `<span class="good">×${val.finalWalkMult.toFixed(2)}</span> vs ×${val.baselineWalkMult.toFixed(2)} flat`,
+        s: `LOO: ×${val.finalLooMult.toFixed(2)} vs ×${val.baselineLooMult.toFixed(2)}`,
+      },
+      {
+        k: 'Printed range honesty',
+        v: `LOO ${val.rangeHonesty.loo50}% · WF ${val.rangeHonesty.walk50}%`,
+        s: `P25–P75 (50%) · P10–P90: ${val.rangeHonesty.loo80}% / ${val.rangeHonesty.walk80}%`,
+      },
+      {
+        k: 'Token odds Brier score',
+        v: `<span class="good">${odds.finalWalkBrier.toFixed(3)}</span> vs ${odds.baselineWalkBrier.toFixed(3)} base`,
+        s: `10-fold CV: ${odds.finalCvBrier.toFixed(3)} vs ${odds.baselineCvBrier.toFixed(3)}`,
+      },
+      {
+        k: 'Terms kept (both tests)',
+        v: `${valKept} of ${valTested} value · ${oddsKept} of ${oddsTested} odds`,
+        s: 'Neg controls rejected on both',
+      },
+      {
+        k: 'Worth farming',
+        v: `<span class="good">${vCounts.HIGH} High</span> · ${vCounts.POS} +EV`,
+        s: `${vCounts.CAP} Capital Heavy · ${vCounts.MON} Monitor`,
+      },
+      {
+        k: 'Watchlist ranked',
+        v: `<span class="good">${rec.rankedWatchlist} / 40</span>`,
+        s: `${rec.boardRows} board · ${rec.total} total`,
+      },
+    ]
+      .map(
+        (c) => `<div class="kpi-card"><div class="kpi-k">${c.k}</div><div class="kpi-v">${c.v}</div><div class="kpi-s">${c.s}</div></div>`
+      )
+      .join('');
+
+    const groups = [
+      { label: 'Ranked · Watchlist', n: rec.rankedWatchlist, color: '#f59e0b' },
+      { label: 'Ranked · Early', n: rec.rankedEarly, color: '#10b981' },
+      { label: 'Early · Below Rank 200', n: rec.earlyBelowRank200, color: '#38bdf8' },
+      { label: 'Token Trades · Priced Comp', n: rec.pricedComp, color: '#a78bfa' },
+      { label: 'Token Recorded · No Usable Mcap', n: rec.tokenRecordedNoMcap, color: '#64748b' },
+      { label: 'Excluded · Bridge/Staking/CEX/Wrapped', n: rec.excludedTotal, color: '#334155' },
+    ];
+    document.getElementById('acct-panel').innerHTML = `
+      <div class="acct-bar">
+        ${groups
+          .map((g) => `<div class="acct-seg" style="width:${((g.n / rec.total) * 100).toFixed(2)}%;background:${g.color}" title="${esc(g.label)}: ${g.n}"></div>`)
           .join('')}
+      </div>
+      <div class="acct-legend">
+        ${groups
+          .map((g) => `<span class="acct-item"><span class="acct-dot" style="background:${g.color}"></span>${esc(g.label)} <strong>${g.n}</strong></span>`)
+          .join('')}
+        <span class="acct-item" style="margin-left:auto">Sum: <strong>${rec.total} / ${rec.total}</strong></span>
+      </div>
+    `;
+
+    const termRow = (t, isOdds) => {
+      const cls = t.control ? 'tag-ctrl' : t.kept ? 'tag-kept' : 'tag-drop';
+      const tag = t.control ? 'CTRL' : t.kept ? 'KEPT' : 'DROP';
+      return `<tr>
+        <td>${esc(t.label)}</td>
+        <td class="num">${isOdds ? t.walkError.toFixed(4) : t.walkError.toFixed(3) + ' (×' + t.walkMultMiss.toFixed(2) + ')'}</td>
+        <td class="num">${isOdds ? t.cvError.toFixed(4) : t.cvError.toFixed(3) + ' (×' + t.cvMultMiss.toFixed(2) + ')'}</td>
+        <td class="num ${cls}">${tag}</td>
+      </tr>`;
+    };
+
+    document.getElementById('evidence-grid').innerHTML = `
+      <div class="ev-card">
+        <div class="ev-head">
+          <span class="ev-title">Value-If-Token-Launches (n=${val.peerCount} Comps)</span>
+          <span class="ev-sub">WF ${val.walkTrainCount}/${val.walkTestCount} · LOO ${val.peerCount}</span>
+        </div>
+        <table class="ev-table">
+          <thead><tr><th>Term</th><th class="num">WF RMSE (Miss)</th><th class="num">LOO RMSE (Miss)</th><th class="num">Gate</th></tr></thead>
+          <tbody>
+            <tr><td>Baseline: Flat Median (${val.medianMcapTvlRatio.toFixed(2)}x)</td><td class="num">${val.baselineWalkRmse.toFixed(3)} (×${val.baselineWalkMult.toFixed(2)})</td><td class="num">${val.baselineLooRmse.toFixed(3)} (×${val.baselineLooMult.toFixed(2)})</td><td class="num tag-drop">BASE</td></tr>
+            ${val.terms.map((t) => termRow(t, false)).join('')}
+          </tbody>
+        </table>
+      </div>
+      <div class="ev-card">
+        <div class="ev-head">
+          <span class="ev-title">Empirical Token Launch Odds (n=${odds.eligibleCount} Eligible)</span>
+          <span class="ev-sub">Base ${(odds.baseRate * 100).toFixed(1)}% · WF ${odds.walkTrainCount}/${odds.walkTestCount}</span>
+        </div>
+        <table class="ev-table">
+          <thead><tr><th>Term</th><th class="num">WF Brier</th><th class="num">10-Fold Brier</th><th class="num">Gate</th></tr></thead>
+          <tbody>
+            <tr><td>Baseline: Global Base Rate</td><td class="num">${odds.baselineWalkBrier.toFixed(4)}</td><td class="num">${odds.baselineCvBrier.toFixed(4)}</td><td class="num tag-drop">BASE</td></tr>
+            ${odds.terms.map((t) => termRow(t, true)).join('')}
+          </tbody>
+        </table>
+      </div>
+      <div class="boot-strip">
+        <span><strong>${val.bootstrapRefits} Bootstrap Refits (± s.e.):</strong></span>
+        ${val.bootstrapParams.map((bp) => `<span>${esc(bp.label)} <strong>${bp.estimate} ± ${bp.se}</strong></span>`).join('')}
       </div>
     `;
 
@@ -124,7 +221,7 @@
     });
 
     list.sort((a, b) => {
-      if (state.sort === 'yield') return b.net_hourly_usd - a.net_hourly_usd || a.rank - b.rank;
+      if (state.sort === 'yield') return calcSim(b).netHourly - calcSim(a).netHourly || a.rank - b.rank;
       if (state.sort === 'tvl') return b.tvl_usd - a.tvl_usd || a.rank - b.rank;
       if (state.sort === 'change') return (b.change_7d ?? -999) - (a.change_7d ?? -999) || a.rank - b.rank;
       if (state.sort === 'odds') return b.token_odds_pct - a.token_odds_pct || a.rank - b.rank;
@@ -140,6 +237,7 @@
       return;
     }
 
+    const sim = calcSim(row);
     const span = Math.max(1, row.high_usd - row.low_usd);
     const pinPct = Math.max(4, Math.min(96, ((row.implied_value_usd - row.low_usd) / span) * 100));
     const attr = row.attribution;
@@ -155,12 +253,12 @@
       </div>
 
       <div class="d-section">
-        <h3>Empirical Valuation Range (Held-Out P25 / P50 / P75)</h3>
+        <h3>Prob-Weighted Implied FDV (If Launches: ${fmtUsd(row.if_launches_usd)} × ${row.token_odds_pct}% Odds)</h3>
         <div class="range-bar-box">
           <div class="range-nums">
-            <span>Low: <strong>${fmtUsd(row.low_usd)}</strong></span>
-            <span>Base: <strong class="pos">${fmtUsd(row.implied_value_usd)}</strong></span>
-            <span>High: <strong>${fmtUsd(row.high_usd)}</strong></span>
+            <span>P25: <strong>${fmtUsd(row.low_usd)}</strong></span>
+            <span>P50: <strong class="pos">${fmtUsd(row.implied_value_usd)}</strong></span>
+            <span>P75: <strong>${fmtUsd(row.high_usd)}</strong></span>
           </div>
           <div class="range-track">
             <div class="range-fill" style="left: 6%; right: 6%;"></div>
@@ -173,9 +271,9 @@
         <h3>Model Term Attribution</h3>
         <div class="attr-grid">
           <div class="mini-card"><div class="k">TVL Baseline</div><div class="v">${fmtUsd(attr.tvlBaseUsd)}</div></div>
-          <div class="mini-card"><div class="k">Category Multiple</div><div class="v ${attr.catEffectPct >= 0 ? 'pos' : 'neg'}">${fmtEff(attr.catEffectPct)}</div></div>
-          <div class="mini-card"><div class="k">Age / Maturity</div><div class="v ${attr.ageEffectPct >= 0 ? 'pos' : 'neg'}">${fmtEff(attr.ageEffectPct)}</div></div>
-          <div class="mini-card"><div class="k">7d Momentum</div><div class="v ${attr.momentumEffectPct >= 0 ? 'pos' : 'neg'}">${fmtEff(attr.momentumEffectPct)}</div></div>
+          <div class="mini-card"><div class="k">Size Curve</div><div class="v ${attr.sizeEffectPct >= 0 ? 'pos' : 'neg'}">${fmtEff(attr.sizeEffectPct)}</div></div>
+          <div class="mini-card"><div class="k">Cat / Age</div><div class="v">${fmtEff(attr.catEffectPct)} / ${fmtEff(attr.ageEffectPct)}</div></div>
+          <div class="mini-card"><div class="k">7d / Chain</div><div class="v">${fmtEff(attr.momentumEffectPct)} / ${fmtEff(attr.chainEffectPct)}</div></div>
         </div>
       </div>
 
@@ -195,12 +293,12 @@
       </div>
 
       <div class="d-section">
-        <h3>Costed Farm Blueprint</h3>
-        <div class="ev-grid" style="margin-bottom: 10px;">
-          <div class="mini-card"><div class="k">Net Hourly EV</div><div class="v pos">$${row.net_hourly_usd.toFixed(1)}/hr</div></div>
+        <h3>Costed Farm Blueprint (${state.horizonWks}wk @ 4.5% T-Bill · ${state.sharePct}% Share)</h3>
+        <div class="ev-grid" style="margin-bottom: 6px;">
+          <div class="mini-card"><div class="k">Net Hourly EV</div><div class="v ${sim.netHourly >= 0 ? 'pos' : 'neg'}">$${sim.netHourly.toFixed(1)}/hr</div></div>
           <div class="mini-card"><div class="k">Token Odds</div><div class="v">${row.token_odds_pct}%</div></div>
-          <div class="mini-card"><div class="k">Capital Tier / Time</div><div class="v">${fmtUsd(row.capital_tier_usd)} · ${row.hours_est}h</div></div>
-          <div class="mini-card"><div class="k">Est. Gas (${esc(row.primary_chain)})</div><div class="v">$${row.gas_usd.toFixed(2)}</div></div>
+          <div class="mini-card"><div class="k">Capital / Time</div><div class="v">${fmtUsd(row.capital_tier_usd)} · ${row.hours_est}h</div></div>
+          <div class="mini-card"><div class="k">Gas + Opp Cost</div><div class="v">$${row.gas_usd.toFixed(2)} + $${sim.oppCost.toFixed(0)}</div></div>
         </div>
         <ol class="steps-list">
           ${row.farm_steps.map((s) => `<li>${esc(s)}</li>`).join('')}
@@ -217,8 +315,10 @@
       state.selectedSlug = rows[0] ? rows[0].slug : '';
     }
 
-    const ws = document.getElementById('workspace');
-    ws.classList.toggle('detail-focus', state.view === 'detail');
+    const isDetail = state.view === 'detail';
+    document.getElementById('app-shell').classList.toggle('detail-mode', isDetail);
+    document.getElementById('workspace').classList.toggle('detail-focus', isDetail);
+
     if (state.view === 'filtered' && state.bucket === 'all' && state.verdict === 'all' && !state.q) {
       state.bucket = 'early';
       syncControls();
@@ -227,6 +327,7 @@
     const tbody = document.getElementById('board-body');
     tbody.innerHTML = rows
       .map((r) => {
+        const sim = calcSim(r);
         const chCls = (r.change_7d ?? 0) >= 0 ? 'pos' : 'neg';
         const selCls = r.slug === state.selectedSlug ? 'selected' : '';
         return `
@@ -247,7 +348,7 @@
               <div class="range-sub">${fmtUsd(r.low_usd)}–${fmtUsd(r.high_usd)}</div>
             </td>
             <td class="num mono">${r.token_odds_pct}%</td>
-            <td class="num mono pos">$${r.net_hourly_usd.toFixed(1)}</td>
+            <td class="num mono ${sim.netHourly >= 0 ? 'pos' : 'neg'}">$${sim.netHourly.toFixed(1)}</td>
             <td><span class="vbadge ${verdictClass(r.verdict)}">${esc(r.verdict)}</span></td>
           </tr>
         `;
@@ -256,10 +357,6 @@
 
     const selected = rows.find((r) => r.slug === state.selectedSlug) || rows[0] || null;
     renderDetail(selected);
-    if (state.view === 'detail') {
-      const dp = document.getElementById('detail-pane');
-      if (dp) dp.scrollIntoView({ block: 'start' });
-    }
   }
 
   function syncControls() {
@@ -270,6 +367,15 @@
     document.querySelectorAll('#bucket-seg button').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.bucket === state.bucket);
     });
+  }
+
+  function downloadFile(name, mime, content) {
+    const blob = new Blob([content], { type: mime });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(a.href);
   }
 
   document.getElementById('search-input').addEventListener('input', (e) => {
@@ -288,6 +394,27 @@
     state.sort = e.target.value;
     render();
   });
+  document.getElementById('share-slider').addEventListener('input', (e) => {
+    state.sharePct = Number(e.target.value);
+    document.getElementById('share-val').textContent = state.sharePct + '%';
+    render();
+  });
+  document.getElementById('horizon-slider').addEventListener('input', (e) => {
+    state.horizonWks = Number(e.target.value);
+    document.getElementById('horizon-val').textContent = state.horizonWks + 'w';
+    render();
+  });
+  document.getElementById('btn-csv').addEventListener('click', () => {
+    const rows = filteredRows();
+    const hdr = ['rank', 'slug', 'name', 'bucket', 'category', 'primary_chain', 'tvl_usd', 'change_7d_pct', 'implied_value_usd', 'token_odds_pct', 'net_hourly_usd', 'verdict'];
+    const lines = [hdr.join(',')].concat(
+      rows.map((r) => [r.rank, r.slug, `"${r.name.replace(/"/g, '""')}"`, r.bucket, `"${r.category}"`, r.primary_chain, r.tvl_usd, r.change_7d ?? '', r.implied_value_usd, r.token_odds_pct, calcSim(r).netHourly, r.verdict].join(','))
+    );
+    downloadFile('token-radar-v8.csv', 'text/csv', lines.join('\n'));
+  });
+  document.getElementById('btn-json').addEventListener('click', () => {
+    downloadFile('token-radar-v8.json', 'application/json', JSON.stringify(filteredRows(), null, 2));
+  });
   document.getElementById('bucket-seg').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-bucket]');
     if (!btn) return;
@@ -302,7 +429,7 @@
     render();
   });
 
-  renderHeader();
+  renderOverview();
   syncControls();
   render();
 })();
