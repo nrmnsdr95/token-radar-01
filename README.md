@@ -1,23 +1,24 @@
-# Token Launch Radar (`token-radar-01`)
+# Token Launch Radar v9 (`token-radar-01`)
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![rank](https://make.fun/badge/token-radar-01/nrmnsdr95/token-radar-01/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
-[![reward](https://make.fun/badge/token-radar-01/nrmnsdr95/token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/nrmnsdr95/token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-An empirical pre-token launch radar and costed airdrop farming planner built for Node 22 native TypeScript.
+A zero-dependency, zero-network quantitative pre-token launch radar and costed 9-step airdrop farming terminal built for Node 22 native TypeScript and browser ES modules.
 
 ## Architecture
 
-- **`lib/model.ts`**:
-  - **Full Universe Reconciliation**: Accounts for all 758 protocols in `snapshot.json` (128 tokenized peers, 288 symbol-without-mcap, 131 excluded wrapped/staked/bridge/CEX, 40/40 watchlist, and 171 eligible early pre-token candidates -> 200 ranked rows).
-  - **2x Held-Out Validation**: Evaluates candidate `log10(mcap_usd)` features via both **Walk-Forward Split** (oldest 70% train / newest 30% test by `listed_at`) and **Leave-One-Out Cross-Validation** across all 128 tokenized peers, retaining terms only when they improve both held-out RMSEs.
-  - **Range Honesty & Peer Attribution**: Computes `low_usd` / `implied_value_usd` / `high_usd` from held-out LOO residual quantiles (`p25 / p50 / p75`), empirical category/TVL token odds, and top-3 empirical tokenized peers.
-  - **Costed Farm Blueprints**: Generates protocol-specific 4-step farming plans with chain gas estimates, capital tier, time commitment, net `$/hr` EV, and conviction verdict.
+- **`dashboard/model.mjs` (Single Isomorphic Source of Truth)**:
+  - Imported directly by both `main.ts` (to emit `/output/board.json` & `/output/data.js`) and `dashboard/app.js` (to re-fit the entire model live in the browser and verify seal parity against `board.json`).
+  - **`classifyUniverse()`**: Strict 10-bucket reconciliation of all **758** protocols (`40` watchlist + `20` off-list + `138` early = **198** ranked rows; `93` priced comps; `323` token no-cap; `144` excluded bridges/LST/CEX/versioned/wrapped).
+  - **`evaluateValueLadder()` & `rangeCheck()`**: Stepwise ablation on `n = 93` priced comps evaluated on both **Leave-One-Out** and **Walk-Forward** (`65` oldest -> `28` newest). Keeps `Size curve` and `Category ridge (λ=32)`, reducing median multiplicative miss from `×5.11` to `×2.79` WF (`×4.61` -> `×3.55` LOO), with honest empirical `P25–P75` (`57%` WF / `51%` LOO) and `P10–P90` (`71%` WF / `78%` LOO) intervals and a rejected permuted negative control.
+  - **`evaluateOddsLadder()` & `launchOdds()`**: L2-regularized logistic regression on `n = 383` dated eligible peers (`10-fold CV` + `268/115` Walk-Forward), keeping `Age`, `Category token share (λ=8)`, `Size curve`, and `7-day TVL growth` (WF Brier `0.208` vs `0.291` base, `70%` accuracy; chain count and permuted control dropped), paired with conditional peer-survival odds and a transparent `×0.50` parent-token haircut on off-list protocols.
+  - **`bootstrapUncertainty()`**: `150` deterministic (`mulberry32`) bootstrap refits reporting coefficient standard errors and per-row 10th–90th percentile rank intervals.
+  - **`buildFarmPlan()` & `nearestPeers()`**: Protocol- and chain-specific 9-step costed, timed farming blueprints factoring chain gas profiles, `4.5%` T-bill opportunity cost, `-20%` TVL exit stop-rules, `3×4` drop-share × ticket sensitivity, and `FARM` (`10`) / `MARGINAL` (`111`) / `SKIP` (`77`) verdicts at a `$5,000` default ticket.
 - **`main.ts`**:
-  - Zero-dependency Node 22 entrypoint (`node main.ts`) supporting `--input` / `--output`, `MAKEFUN_INPUT_DIR` / `MAKEFUN_OUTPUT_DIR`, and `/input` / `/output` defaults.
-  - Emits `board.json`, `data.js`, `dashboard/`, copied `screenshots/`, and canonical `dossier.json` via `vendor/makefun-board.ts`.
-- **`dashboard/`**:
-  - Offline institutional dark-slate & emerald-amber terminal UI (`index.html`, `app.css`, `app.js`) with zero external network requests.
+  - Zero-dependency Node 22 entrypoint emitting byte-identical `board.json`, `data.js`, `dashboard/`, `screenshots/`, and canonical `dossier.json` (with 100% of dashboard source included whole, zero truncation).
+- **`dashboard/` (`index.html`, `app.css`, `app.js`, `model.mjs`)**:
+  - Offline institutional quantitative terminal with live recompute integrity strip, inline SVG regression scatter plot, interactive scenario/filter/sort toolbar, full-screen protocol dossier view, and CSV/JSON exports.
 
 ## Usage
 
